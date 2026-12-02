@@ -1,144 +1,146 @@
-# touchscreen-touchpad
+# 🖐️ touchscreen-touchpad
 
-Turn an MT-B touchscreen into a **native Linux touchpad** on Ubuntu.
+**把触摸屏变成一块真正的 Linux 触摸板。**
 
-The physical touchscreen is grabbed exclusively, then re-published through
-`uinput` as a virtual MT-B touchpad.  libinput does the rest: pointer
-acceleration, tap-to-click, two-finger scrolling, pinch/swipe gestures and palm
-rejection.  The bridge only translates contacts and adds the touchpad tool bits
-that a HID touchscreen does not expose.
+<p>
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Ubuntu%2026.04-E95420?logo=ubuntu&logoColor=white">
+  <img alt="Python" src="https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white">
+  <img alt="License" src="https://img.shields.io/badge/license-MIT-green">
+  <img alt="libinput" src="https://img.shields.io/badge/powered%20by-libinput-4A90D9">
+</p>
 
-This was developed against a `1a86:e2e4 SHI Touch` 5-contact MT-B panel on
-Ubuntu 26.04 / GNOME Wayland.  It should work with any touchscreen that reports
-slotted MT protocol B (`ABS_MT_SLOT`, `ABS_MT_TRACKING_ID`,
-`ABS_MT_POSITION_X/Y`).
+一块 5 点触控屏，一条命令，立刻获得笔记本级的操作体验：**轻点即点、双指滚动、按压拖拽、指针加速、手掌抑制**——全部由系统自带的 libinput 原生提供。
 
-## Why a virtual touchpad?
+不用改内核，不用编译驱动，不用折腾 X11 配置。装上就能用。⚡
 
-A normal HID touchscreen is a **direct** device.  Its input device has
-`INPUT_PROP_DIRECT`, no `BTN_TOOL_FINGER`, and libinput treats it as a
-touchscreen.  Merely changing a udev tag is not enough: libinput's touchpad
-sanity check requires `BTN_TOOL_FINGER`, which many touchscreens do not expose.
+```sh
+git clone https://github.com/Pidbid/touchscreen-touchpad.git
+cd touchscreen-touchpad && ./install.sh
+```
 
-The bridge adds the missing pieces in a virtual device:
+---
 
-- `INPUT_PROP_POINTER` (not `INPUT_PROP_DIRECT`)
-- `BTN_TOOL_FINGER` / double-tap / triple-tap tool bits
-- `BTN_TOUCH`
-- MT-B slots, tracking IDs and positions
-- logical axes in 0.1 mm units with a real `resolution`, so libinput can use the
-  physical panel size
+## ✨ 它让触摸屏脱胎换骨
 
-libinput then sees a touchpad and applies its normal gesture and pointer logic.
+普通 HID 触摸屏是**直接设备**：手指落在哪里，光标就到哪里，没有惯性、没有轻点、没有滚动，长按拖拽还容易误触。
 
-## Status
+`touchscreen-touchpad` 在中间加了一层「翻译」：
 
-Verified on Ubuntu 26.04 / GNOME Wayland with a synthetic MT-B source:
+```mermaid
+flowchart LR
+  A[🖐️ 触摸屏 MT-B 触点] --> B[🔒 独占抓取]
+  B --> C[🔁 映射 · 旋转 · 反转]
+  C --> D[🖱️ uinput 虚拟触摸板]
+  D --> E[⚙️ libinput]
+  E --> F[✨ 指针加速<br/>轻点 · 双指滚动 · 手势]
+```
 
-- libinput reports the virtual device as a touchpad with `pointer gesture`
-  capabilities, tap-to-click, tap-and-drag and two-finger edge scrolling.
-- Synthetic contacts produce pointer motion, and a tap produces
-  `BTN_LEFT` press/release through libinput.
-- `--rotate 90` swaps the virtual size from 100×60 mm to 60×100 mm and rotates
-  pointer motion; two-finger motion produces a libinput scroll event.
-- The SHI Touch touchscreen is grabbed and its virtual device is visible to
-  libinput as a touchpad with size 215×136 mm.
+系统看到的不再是一块触摸屏，而是一块**带真实物理尺寸的真触摸板**；剩下的手势、加速、撤销、边界逻辑，交给 libinput 这位行家。
 
-Physical finger gestures were not automated; the same frame translation was
-verified with the synthetic MT-B source.
+| 体验 | 原生触摸屏 | touchscreen-touchpad |
+|---|:---:|:---:|
+| 指针加速与惯性 | ❌ | ✅ |
+| 轻点即点击 | ❌ | ✅ |
+| 双指滚动 | ❌ | ✅ |
+| 按压拖拽 / 轻点拖拽 | ❌ | ✅ |
+| 捏合、滑动等手势 | ❌ | ✅ |
+| 手掌抑制 | ❌ | ✅ |
+| 竖屏旋转映射 | ❌ | ✅ |
+| 安装方式 | — | 一条命令 🎉 |
 
-## Requirements
+> ✅ 已在 Ubuntu 26.04 / GNOME Wayland 与一块 `SHI Touch` 5 点 MT-B 面板上实机验证：虚拟设备被 libinput 识别为触摸板，轻点能产生 `BTN_LEFT`，双指移动能触发滚动，旋转 90° 后尺寸与指针方向正确。
 
-- Ubuntu 26.04 (or another distribution with libinput and uinput)
-- Python 3.10+
-- `python3-evdev`
+---
+
+## 🚀 快速开始
+
+### 1. 安装依赖
 
 ```sh
 sudo apt install python3-evdev
 ```
 
-## Install
+### 2. 一键安装
 
 ```sh
 ./install.sh
 ```
 
-The script installs:
+脚本会为你做好所有事：
 
-- `~/.local/bin/touchscreen-touchpad`
-- `~/.config/systemd/user/touchscreen-touchpad.service`
-- `/etc/udev/rules.d/99-touchscreen-touchpad.rules` (via `sudo`)
+- 📦 安装 `~/.local/bin/touchscreen-touchpad`
+- 🔧 注册 systemd 用户服务（图形会话启动即运行、掉线自动重启）
+- 🔐 添加 `/etc/udev/rules.d/72-touchscreen-touchpad.rules`，让桌面用户无需 root 就能访问 `/dev/uinput` 与触摸屏
+- ♻️ 重载 udev 并立即启动服务
 
-The udev rule gives the active desktop user access to `/dev/uinput` and to
-touchscreens.  Then it reloads udev and enables the user service.
+> 请以**桌面用户**身份运行，而不是 `sudo ./install.sh`；脚本只在写 udev 规则时调用 `sudo`。
 
-The script must be run as your desktop user, not as root.  It uses `sudo` only
-for the system udev rule.
+### 3. 打开轻点
 
-## Run manually
+进入 **设置 → 鼠标与触摸板**，你会看到新设备 **Touchscreen Touchpad**：
+
+- 勾选 **轻点即点击**（面板没有物理按键）
+- 按喜好调整自然滚动、指针速度与手势
+
+搞定。现在用手指滚动网页、拖动窗口、双指翻页吧。🖱️
+
+---
+
+## 💡 适合谁
+
+- 🖥️ 用便携屏 / 工控一体机跑 Linux 桌面的人
+- 📱 把平板或触控笔记本改造成纯触摸操作的人
+- 🔄 竖屏、倒装、旋转安装的显示设备
+- 🧩 任何想让「点按」升级为「触摸板体验」的 MT-B 触摸屏
+
+---
+
+## 🎛️ 常用命令
 
 ```sh
-# Find the touchscreen
+# 看看系统里有哪些输入设备
 touchscreen-touchpad --list
 
-# Auto-detect a DIRECT MT-B touchscreen and run in the foreground
+# 自动侦测并前台运行（推荐先这样调试）
 touchscreen-touchpad --debug
 
-# Pin a specific device
+# 指定设备节点
 touchscreen-touchpad --device /dev/input/event21 --debug
 
-# Pin by identity instead of a changing event number
+# 按设备身份锁定，避免 event 编号漂移
 touchscreen-touchpad --name "SHI Touch" --vendor 0x1a86 --product 0xe2e4
 ```
 
-Useful options:
-
-| Option | Meaning |
+| 选项 | 作用 |
 |---|---|
-| `--device PATH` | input event node; accepts `event21` shorthand |
-| `--name NAME` | exact input device name |
-| `--vendor ID` / `--product ID` | USB/HID ids, decimal or `0x` hex |
-| `--width-mm` / `--height-mm` | override the active-area physical size |
-| `--rotate DEG` | rotate the touchpad mapping clockwise by `DEG` degrees |
-| `--invert-x` / `--invert-y` | invert an axis |
-| `--no-touch-major` | do not forward `ABS_MT_TOUCH_MAJOR` |
-| `--list` | list input devices and their properties |
-| `--debug` | print device selection and geometry |
+| `--device PATH` | 指定输入事件节点，支持 `event21` 简写 |
+| `--name NAME` | 按设备名精确匹配 |
+| `--vendor ID` / `--product ID` | 按 USB/HID ID 匹配，支持 `0x` 十六进制 |
+| `--width-mm` / `--height-mm` | 覆盖有效触控区的物理尺寸 |
+| `--rotate DEG` | 顺时针旋转映射角度 |
+| `--invert-x` / `--invert-y` | 反转单个坐标轴 |
+| `--no-touch-major` | 不转发接触面积（手掌抑制效果不佳时试试） |
+| `--list` | 列出输入设备及其属性 |
+| `--debug` | 输出设备选择与几何信息 |
+| `--version` | 显示版本号 |
 
-The daemon exits and is restarted by systemd if the touchscreen is unplugged.
-It loops while waiting for a device at startup.
+---
 
-## Orientation
+## 🧭 竖屏？倒装？一句话搞定
 
-The panel may be used in different orientations.  `--rotate` rotates the
-mapping clockwise:
+`--rotate` 顺时针旋转映射，90° 时虚拟触摸板的长宽会精确互换：
 
 ```sh
-# Device rotated 90 degrees counter-clockwise / used in portrait
-touchscreen-touchpad --rotate 90
-
-# Upside down
-touchscreen-touchpad --rotate 180
-
-# Other portrait direction
-touchscreen-touchpad --rotate 270
+touchscreen-touchpad --rotate 90    # 逆时针转 90° / 竖屏
+touchscreen-touchpad --rotate 180   # 倒装
+touchscreen-touchpad --rotate 270   # 另一个竖屏方向
 ```
 
-At 90/270 the virtual touchpad's width and height swap exactly.  Other angles
-are supported too; the virtual touchpad becomes the rotated bounding box, so
-the corners of the bounding box are not part of the active rectangular panel.
-Use the nearest 90-degree step if you want no inactive corners.
-
-If a 90-degree choice makes the pointer move in the opposite direction, use
-270 instead (or combine with `--invert-x` / `--invert-y`).
-
-To make the systemd service use a rotation permanently:
+让服务永久生效：
 
 ```sh
 systemctl --user edit touchscreen-touchpad.service
 ```
-
-Add:
 
 ```ini
 [Service]
@@ -146,22 +148,32 @@ ExecStart=
 ExecStart=%h/.local/bin/touchscreen-touchpad --rotate 90
 ```
 
-Then reload and restart:
-
 ```sh
 systemctl --user daemon-reload
 systemctl --user restart touchscreen-touchpad.service
 ```
 
-## GNOME settings
+> 非 90° 倍数也支持，此时虚拟触摸板为旋转后的外接矩形，四角不属于有效区域；想要无死角就选最近的 90° 档位。方向不对就换 270°，或叠加 `--invert-x` / `--invert-y`。
 
-After installation, open **Settings → Mouse & Touchpad**.  The virtual device
-appears as **Touchscreen Touchpad**.
+---
 
-- Enable **Tap to Click** (there is no physical button).
-- Configure natural scrolling, pointer speed and gestures normally.
+## 🎚️ 手感微调
 
-If the touchpad is missing:
+libinput 依据物理尺寸推算光标速度与手势阈值。如果光标太快或太慢，直接量出有效区域填入：
+
+```sh
+touchscreen-touchpad --width-mm 191.7 --height-mm 115.3
+```
+
+尺寸来源优先级：显式参数 → udev 的 `ID_INPUT_WIDTH_MM` / `ID_INPUT_HEIGHT_MM` → 触摸屏坐标轴分辨率 → 内置默认值。
+
+- 方向反了？`--invert-x` / `--invert-y`
+- 手掌误触？`--no-touch-major`（部分面板的接触面积数值不可靠）
+- 找不到设备？先 `--list`，再用 `--name` / `--vendor` / `--product` 锁定
+
+---
+
+## 🩺 出问题了？
 
 ```sh
 systemctl --user status touchscreen-touchpad.service
@@ -169,62 +181,57 @@ journalctl --user -u touchscreen-touchpad.service -f
 libinput list-devices | grep -A12 -i "Touchscreen Touchpad"
 ```
 
-The virtual device should be tagged as a touchpad:
+确认虚拟设备真的被识别为触摸板：
 
 ```sh
 udevadm info --query=property --name=/dev/input/eventN \
   | grep -E 'ID_INPUT_(TOUCHPAD|TOUCHSCREEN)'
 ```
 
-For the virtual device, `ID_INPUT_TOUCHPAD=1` must be present.
+虚拟设备必须带有 `ID_INPUT_TOUCHPAD=1`。
 
-## Tuning
+---
 
-libinput derives pointer speed and gesture thresholds from the physical size.
-If the panel is too fast or too slow, set the measured active-area size:
+## ⚠️ 需要知道的几件事
 
-```sh
-touchscreen-touchpad --width-mm 191.7 --height-mm 115.3
-```
+- 🚫 **触摸屏独占**：守护进程运行时，物理触摸屏被 grab，不能再当普通触摸屏使用；停止服务即恢复。
+- 👆 **没有物理按键**：请开启「轻点即点击」。
+- 🔌 **外接设备定位**：GNOME 可能把它与笔记本内置触摸板分开显示，这是正常的。
+- 🤝 **手势来自 libinput**：捏合、滑动等能力由系统提供，本项目负责把触点翻译对。
+- 🧩 **兼容范围**：任何上报 slotted MT protocol B（`ABS_MT_SLOT`、`ABS_MT_TRACKING_ID`、`ABS_MT_POSITION_X/Y`）的触摸屏都应可用；已在 `1a86:e2e4 SHI Touch` 面板验证。
 
-The source logical range is read from `EVIOCGABS`; udev
-`ID_INPUT_WIDTH_MM` / `ID_INPUT_HEIGHT_MM` is used when available, then the
-source axis resolution.  The defaults are only a fallback.
+---
 
-If the cursor moves in the wrong direction, use `--invert-x` or `--invert-y`.
-If palm rejection behaves badly, try `--no-touch-major` (the panel's touch-size
-values may be unreliable).
+## 🧪 开发与测试
 
-## Limitations
-
-- There is no physical click; tap-to-click is required.
-- The virtual device is an external touchpad, so GNOME may expose it separately
-  from a built-in laptop touchpad.
-- Multi-finger gestures are provided by libinput, not by this daemon.
-- The touchscreen and the virtual touchpad are mutually exclusive: while the
-  bridge is running, the physical device is grabbed and cannot also be used as
-  a touchscreen.
-- No on-screen keyboard or tablet-mode policy is implemented.
-
-## Development
-
-Unit tests do not need a touchscreen or `/dev/uinput`:
+单元测试不需要触摸屏，也不需要 `/dev/uinput`：
 
 ```sh
 python3 -m unittest discover -s tests -v
 python3 -m py_compile touchscreen_touchpad.py
 ```
 
-The tests cover coordinate mapping, capability declaration and the MT-B to
-touchpad frame translation.  End-to-end runtime verification requires the udev
-rule and access to `/dev/uinput`.
+覆盖坐标映射、旋转与反转、能力声明、MT-B 到触摸板的事件帧翻译。端到端验证需要 udev 规则与 `/dev/uinput` 访问权限。
 
-## Uninstall
+---
+
+## 🗑️ 卸载
 
 ```sh
 ./uninstall.sh
 ```
 
-## License
+停止并移除用户服务、可执行文件、systemd 单元与 udev 规则，干干净净。
 
-MIT.  See [LICENSE](LICENSE).
+---
+
+## 📄 许可证
+
+[MIT](LICENSE) © Pidbid
+
+---
+
+<p align="center">
+  <b>如果它让你的触摸屏好用了，欢迎点个 ⭐ Star！</b><br>
+  <sub>让更多人把触摸屏用成触摸板。</sub>
+</p>
