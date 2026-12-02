@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import glob
+import math
 import os
 import select
 import signal
@@ -27,7 +28,7 @@ import evdev
 from evdev import AbsInfo, InputDevice, UInput, ecodes
 
 PROGRAM = "touchscreen-touchpad"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 UNITS_PER_MM = 10
 VIRTUAL_NAME = "Touchscreen Touchpad"
@@ -57,6 +58,7 @@ class Geometry:
     height_mm: float
     invert_x: bool = False
     invert_y: bool = False
+    rotation: float = 0.0
 
     def __post_init__(self) -> None:
         if self.src_x_max <= self.src_x_min:
@@ -65,36 +67,69 @@ class Geometry:
             raise ValueError("source Y axis has no range")
         if self.width_mm <= 0 or self.height_mm <= 0:
             raise ValueError("physical width and height must be positive")
+        if not math.isfinite(self.rotation):
+            raise ValueError("rotation must be finite")
+
+    @property
+    def rotated_width_mm(self) -> float:
+        angle = math.radians(self.rotation)
+        return abs(self.width_mm * math.cos(angle)) + abs(
+            self.height_mm * math.sin(angle)
+        )
+
+    @property
+    def rotated_height_mm(self) -> float:
+        angle = math.radians(self.rotation)
+        return abs(self.width_mm * math.sin(angle)) + abs(
+            self.height_mm * math.cos(angle)
+        )
 
     @property
     def virtual_x_max(self) -> int:
-        return max(1, int(round(self.width_mm * UNITS_PER_MM)) - 1)
+        return max(1, int(round(self.rotated_width_mm * UNITS_PER_MM)) - 1)
 
     @property
     def virtual_y_max(self) -> int:
-        return max(1, int(round(self.height_mm * UNITS_PER_MM)) - 1)
+        return max(1, int(round(self.rotated_height_mm * UNITS_PER_MM)) - 1)
 
     @property
     def resolution(self) -> int:
         return UNITS_PER_MM
 
-    @staticmethod
-    def _map(value: int, low: int, high: int, virtual_max: int, invert: bool) -> int:
-        value = min(max(value, low), high)
-        ratio = (value - low) / (high - low)
-        if invert:
-            ratio = 1.0 - ratio
-        return min(virtual_max, max(0, int(round(ratio * virtual_max))))
+    def map_point(self, x: int, y: int) -> tuple[int, int]:
+        """Map a source contact to the rotated virtual touchpad.
 
-    def to_virtual_x(self, value: int) -> int:
-        return self._map(
-            value, self.src_x_min, self.src_x_max, self.virtual_x_max, self.invert_x
+        Positive rotation turns the touchpad mapping clockwise.  For 90/270
+        degrees the axes swap exactly; for arbitrary angles the virtual device
+        is the rotated bounding box, so the corners of the box are inactive.
+        """
+        u = (min(max(x, self.src_x_min), self.src_x_max) - self.src_x_min) / (
+            self.src_x_max - self.src_x_min
         )
+        v = (min(max(y, self.src_y_min), self.src_y_max) - self.src_y_min) / (
+            self.src_y_max - self.src_y_min
+        )
+        if self.invert_x:
+            u = 1.0 - u
+        if self.invert_y:
+            v = 1.0 - v
 
-    def to_virtual_y(self, value: int) -> int:
-        return self._map(
-            value, self.src_y_min, self.src_y_max, self.virtual_y_max, self.invert_y
-        )
+        # Work in millimetres around the source centre.
+        px = (u - 0.5) * self.width_mm
+        py = (v - 0.5) * self.height_mm
+        angle = math.radians(self.rotation)
+        cos_a = math.cos(angle)
+        sin_a = math.sin(angle)
+        rx = px * cos_a - py * sin_a
+        ry = px * sin_a + py * cos_a
+
+        half_w = self.rotated_width_mm / 2.0
+        half_h = self.rotated_height_mm / 2.0
+        u2 = (rx + half_w) / (2.0 * half_w)
+        v2 = (ry + half_h) / (2.0 * half_h)
+        vx = min(self.virtual_x_max, max(0, int(round(u2 * self.virtual_x_max))))
+        vy = min(self.virtual_y_max, max(0, int(round(v2 * self.virtual_y_max))))
+        return vx, vy
 
 
 def _abs_info(dev: InputDevice, code: int):
@@ -124,14 +159,6 @@ def udev_properties(path: str) -> dict[str, str]:
             key, value = line.split("=", 1)
             props[key] = value
     return props
-
-
-def _positive_float(value: Optional[str]) -> Optional[float]:
-    try:
-        number = float(value) if value is not None else 0.0
-    except ValueError:
-        return None
-    return number if number > 0 else None
 
 
 def _size_from_resolution(info, axis_range: int) -> Optional[float]:
@@ -180,6 +207,7 @@ def geometry_from_device(dev: InputDevice, args: argparse.Namespace) -> Geometry
         height_mm=height,
         invert_x=args.invert_x,
         invert_y=args.invert_y,
+        rotation=args.rotate,
     )
 
 
@@ -252,6 +280,7 @@ class Bridge:
         self.debug = debug
         self.slot = 0
         self.active: dict[int, int] = {}
+        self.released: set[int] = set()
         self.positions: dict[int, tuple[int, int]] = {}
         self.major: dict[int, int] = {}
         self.tool: Optional[int] = None
@@ -278,26 +307,27 @@ class Bridge:
         if event_type == ecodes.EV_ABS:
             if code == ecodes.ABS_MT_SLOT:
                 self.slot = value
-                self._write(ecodes.EV_ABS, ecodes.ABS_MT_SLOT, value)
             elif code == ecodes.ABS_MT_TRACKING_ID:
                 if value >= 0:
                     self.active[self.slot] = value
+                    self.released.discard(self.slot)
                 else:
                     self.active.pop(self.slot, None)
-                self._write(ecodes.EV_ABS, ecodes.ABS_MT_TRACKING_ID, value)
+                    self.released.add(self.slot)
+                    self.positions.pop(self.slot, None)
+                    self.major.pop(self.slot, None)
+                self.dirty = True
             elif code in (ecodes.ABS_MT_POSITION_X, ecodes.ABS_MT_POSITION_Y):
                 x, y = self.positions.get(self.slot, (0, 0))
                 if code == ecodes.ABS_MT_POSITION_X:
                     x = value
-                    mapped = self.geom.to_virtual_x(value)
                 else:
                     y = value
-                    mapped = self.geom.to_virtual_y(value)
                 self.positions[self.slot] = (x, y)
-                self._write(ecodes.EV_ABS, code, mapped)
+                self.dirty = True
             elif code == ecodes.ABS_MT_TOUCH_MAJOR and self.major_info is not None:
                 self.major[self.slot] = value
-                self._write(ecodes.EV_ABS, code, self._map_major(value))
+                self.dirty = True
         elif event_type == ecodes.EV_SYN and code == ecodes.SYN_REPORT:
             self.finish_frame()
         elif event_type == ecodes.EV_SYN and code == ecodes.SYN_DROPPED:
@@ -306,9 +336,34 @@ class Bridge:
         # the virtual touchpad produces its own tool/touch state.
 
     def finish_frame(self) -> None:
+        if not (self.dirty or self.released):
+            return
+
+        # Release contacts that ended since the previous frame.
+        for slot in sorted(self.released):
+            self._write(ecodes.EV_ABS, ecodes.ABS_MT_SLOT, slot)
+            self._write(ecodes.EV_ABS, ecodes.ABS_MT_TRACKING_ID, -1)
+        self.released.clear()
+
+        # Rotation couples X and Y, so emit each active contact as a complete
+        # slot after all source events for this frame have been collected.
+        for slot in sorted(self.active):
+            tid = self.active[slot]
+            x, y = self.positions.get(slot, (0, 0))
+            vx, vy = self.geom.map_point(x, y)
+            self._write(ecodes.EV_ABS, ecodes.ABS_MT_SLOT, slot)
+            self._write(ecodes.EV_ABS, ecodes.ABS_MT_TRACKING_ID, tid)
+            self._write(ecodes.EV_ABS, ecodes.ABS_MT_POSITION_X, vx)
+            self._write(ecodes.EV_ABS, ecodes.ABS_MT_POSITION_Y, vy)
+            if self.major_info is not None and slot in self.major:
+                self._write(
+                    ecodes.EV_ABS,
+                    ecodes.ABS_MT_TOUCH_MAJOR,
+                    self._map_major(self.major[slot]),
+                )
+
         count = len(self.active)
         tool = TOOL_BY_COUNT.get(count)
-
         if tool != self.tool:
             if self.tool is not None:
                 self._write(ecodes.EV_KEY, self.tool, 0)
@@ -324,7 +379,7 @@ class Bridge:
         if count:
             slot = min(self.active)
             x, y = self.positions.get(slot, (0, 0))
-            virtual = (self.geom.to_virtual_x(x), self.geom.to_virtual_y(y))
+            virtual = self.geom.map_point(x, y)
             if virtual != self.last_abs:
                 self._write(ecodes.EV_ABS, ecodes.ABS_X, virtual[0])
                 self._write(ecodes.EV_ABS, ecodes.ABS_Y, virtual[1])
@@ -332,15 +387,15 @@ class Bridge:
         else:
             self.last_abs = None
 
-        if self.dirty:
-            self.ui.syn()
-            self.dirty = False
+        self.ui.syn()
+        self.dirty = False
 
     def release_all(self) -> None:
         for slot in sorted(self.active):
             self._write(ecodes.EV_ABS, ecodes.ABS_MT_SLOT, slot)
             self._write(ecodes.EV_ABS, ecodes.ABS_MT_TRACKING_ID, -1)
         self.active.clear()
+        self.released.clear()
         self.positions.clear()
         self.major.clear()
 
@@ -467,6 +522,7 @@ def run_device(dev: InputDevice, args: argparse.Namespace, stop: threading.Event
             f"{geom.src_y_max - geom.src_y_min + 1} -> "
             f"{geom.virtual_x_max + 1}x{geom.virtual_y_max + 1} "
             f"({geom.width_mm:.1f}x{geom.height_mm:.1f} mm, "
+            f"rotate={geom.rotation:g} deg, "
             f"{max_slots} slots, touch_major={major_info is not None})",
             file=sys.stderr,
         )
@@ -524,6 +580,14 @@ def parse_args(argv: Optional[Iterable[str]] = None) -> argparse.Namespace:
     )
     parser.add_argument("--invert-x", action="store_true", help="invert the X axis")
     parser.add_argument("--invert-y", action="store_true", help="invert the Y axis")
+    parser.add_argument(
+        "--rotate",
+        type=float,
+        default=0.0,
+        metavar="DEG",
+        help="rotate the touchpad mapping clockwise by DEG degrees "
+        "(90/180/270 are exact; other angles use the bounding box)",
+    )
     parser.add_argument(
         "--no-touch-major",
         action="store_true",

@@ -31,6 +31,22 @@ The bridge adds the missing pieces in a virtual device:
 
 libinput then sees a touchpad and applies its normal gesture and pointer logic.
 
+## Status
+
+Verified on Ubuntu 26.04 / GNOME Wayland with a synthetic MT-B source:
+
+- libinput reports the virtual device as a touchpad with `pointer gesture`
+  capabilities, tap-to-click, tap-and-drag and two-finger edge scrolling.
+- Synthetic contacts produce pointer motion, and a tap produces
+  `BTN_LEFT` press/release through libinput.
+- `--rotate 90` swaps the virtual size from 100×60 mm to 60×100 mm and rotates
+  pointer motion; two-finger motion produces a libinput scroll event.
+- The SHI Touch touchscreen is grabbed and its virtual device is visible to
+  libinput as a touchpad with size 215×136 mm.
+
+Physical finger gestures were not automated; the same frame translation was
+verified with the synthetic MT-B source.
+
 ## Requirements
 
 - Ubuntu 26.04 (or another distribution with libinput and uinput)
@@ -83,6 +99,7 @@ Useful options:
 | `--name NAME` | exact input device name |
 | `--vendor ID` / `--product ID` | USB/HID ids, decimal or `0x` hex |
 | `--width-mm` / `--height-mm` | override the active-area physical size |
+| `--rotate DEG` | rotate the touchpad mapping clockwise by `DEG` degrees |
 | `--invert-x` / `--invert-y` | invert an axis |
 | `--no-touch-major` | do not forward `ABS_MT_TOUCH_MAJOR` |
 | `--list` | list input devices and their properties |
@@ -90,6 +107,51 @@ Useful options:
 
 The daemon exits and is restarted by systemd if the touchscreen is unplugged.
 It loops while waiting for a device at startup.
+
+## Orientation
+
+The panel may be used in different orientations.  `--rotate` rotates the
+mapping clockwise:
+
+```sh
+# Device rotated 90 degrees counter-clockwise / used in portrait
+touchscreen-touchpad --rotate 90
+
+# Upside down
+touchscreen-touchpad --rotate 180
+
+# Other portrait direction
+touchscreen-touchpad --rotate 270
+```
+
+At 90/270 the virtual touchpad's width and height swap exactly.  Other angles
+are supported too; the virtual touchpad becomes the rotated bounding box, so
+the corners of the bounding box are not part of the active rectangular panel.
+Use the nearest 90-degree step if you want no inactive corners.
+
+If a 90-degree choice makes the pointer move in the opposite direction, use
+270 instead (or combine with `--invert-x` / `--invert-y`).
+
+To make the systemd service use a rotation permanently:
+
+```sh
+systemctl --user edit touchscreen-touchpad.service
+```
+
+Add:
+
+```ini
+[Service]
+ExecStart=
+ExecStart=%h/.local/bin/touchscreen-touchpad --rotate 90
+```
+
+Then reload and restart:
+
+```sh
+systemctl --user daemon-reload
+systemctl --user restart touchscreen-touchpad.service
+```
 
 ## GNOME settings
 

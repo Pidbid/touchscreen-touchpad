@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 BIN_DIR="${HOME}/.local/bin"
 UNIT_DIR="${HOME}/.config/systemd/user"
-RULE=/etc/udev/rules.d/99-touchscreen-touchpad.rules
+RULE=/etc/udev/rules.d/72-touchscreen-touchpad.rules
 
 if [[ "${EUID}" -eq 0 ]]; then
     echo "Run this as your desktop user, not with sudo." >&2
@@ -22,7 +22,7 @@ install -Dm755 "${ROOT}/touchscreen_touchpad.py" "${BIN_DIR}/touchscreen-touchpa
 install -Dm644 "${ROOT}/systemd/touchscreen-touchpad.service" \
     "${UNIT_DIR}/touchscreen-touchpad.service"
 
-sudo install -Dm644 "${ROOT}/udev/99-touchscreen-touchpad.rules" "${RULE}"
+sudo install -Dm644 "${ROOT}/udev/72-touchscreen-touchpad.rules" "${RULE}"
 sudo modprobe uinput || true
 sudo udevadm control --reload-rules
 sudo udevadm trigger --subsystem-match=misc --sysname-match=uinput

@@ -6,8 +6,8 @@ rm -f "${HOME}/.local/bin/touchscreen-touchpad"
 rm -f "${HOME}/.config/systemd/user/touchscreen-touchpad.service"
 systemctl --user daemon-reload
 
-if [[ -f /etc/udev/rules.d/99-touchscreen-touchpad.rules ]]; then
-    sudo rm -f /etc/udev/rules.d/99-touchscreen-touchpad.rules
+if [[ -f /etc/udev/rules.d/72-touchscreen-touchpad.rules ]]; then
+    sudo rm -f /etc/udev/rules.d/72-touchscreen-touchpad.rules
     sudo udevadm control --reload-rules
     sudo udevadm trigger --subsystem-match=input --action=change
     sudo udevadm trigger --subsystem-match=misc --sysname-match=uinput

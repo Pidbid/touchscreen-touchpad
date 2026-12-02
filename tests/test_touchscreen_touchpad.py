@@ -41,24 +41,58 @@ class GeometryTests(unittest.TestCase):
         self.assertEqual(self.geom.virtual_y_max, 1359)
 
     def test_endpoints_and_midpoint(self):
-        self.assertEqual(self.geom.to_virtual_x(0), 0)
-        self.assertEqual(self.geom.to_virtual_x(4095), 2149)
-        self.assertEqual(self.geom.to_virtual_x(2048), 1075)
-        self.assertEqual(self.geom.to_virtual_y(0), 0)
-        self.assertEqual(self.geom.to_virtual_y(4095), 1359)
+        self.assertEqual(self.geom.map_point(0, 0), (0, 0))
+        self.assertEqual(self.geom.map_point(4095, 4095), (2149, 1359))
+        self.assertEqual(self.geom.map_point(2048, 2048), (1075, 680))
 
     def test_inversion(self):
         geom = Geometry(0, 100, 0, 100, 50.0, 50.0, invert_x=True, invert_y=True)
-        self.assertEqual(geom.to_virtual_x(0), geom.virtual_x_max)
-        self.assertEqual(geom.to_virtual_x(100), 0)
-        self.assertEqual(geom.to_virtual_y(0), geom.virtual_y_max)
-        self.assertEqual(geom.to_virtual_y(100), 0)
+        self.assertEqual(geom.map_point(0, 0), (geom.virtual_x_max, geom.virtual_y_max))
+        self.assertEqual(geom.map_point(100, 100), (0, 0))
+
+    def test_rotation_90_swaps_axes(self):
+        geom = Geometry(0, 4095, 0, 4095, 215.0, 136.0, rotation=90.0)
+        self.assertEqual(geom.virtual_x_max, 1359)
+        self.assertEqual(geom.virtual_y_max, 2149)
+        self.assertEqual(geom.map_point(0, 0), (1359, 0))
+        self.assertEqual(geom.map_point(4095, 0), (1359, 2149))
+        self.assertEqual(geom.map_point(0, 4095), (0, 0))
+        self.assertEqual(geom.map_point(4095, 4095), (0, 2149))
+
+    def test_rotation_180_flips_both_axes(self):
+        geom = Geometry(0, 4095, 0, 4095, 215.0, 136.0, rotation=180.0)
+        self.assertEqual(geom.virtual_x_max, 2149)
+        self.assertEqual(geom.virtual_y_max, 1359)
+        self.assertEqual(geom.map_point(0, 0), (2149, 1359))
+        self.assertEqual(geom.map_point(4095, 4095), (0, 0))
+
+    def test_rotation_270_swaps_axes_other_way(self):
+        geom = Geometry(0, 4095, 0, 4095, 215.0, 136.0, rotation=270.0)
+        self.assertEqual(geom.virtual_x_max, 1359)
+        self.assertEqual(geom.virtual_y_max, 2149)
+        self.assertEqual(geom.map_point(0, 0), (0, 2149))
+        self.assertEqual(geom.map_point(4095, 0), (0, 0))
+        self.assertEqual(geom.map_point(0, 4095), (1359, 2149))
+        self.assertEqual(geom.map_point(4095, 4095), (1359, 0))
+
+    def test_arbitrary_rotation_uses_bounding_box(self):
+        geom = Geometry(0, 100, 0, 100, 100.0, 50.0, rotation=45.0)
+        self.assertEqual(geom.virtual_x_max, 1060)
+        self.assertEqual(geom.virtual_y_max, 1060)
+        self.assertEqual(geom.map_point(50, 50), (530, 530))
+        x, y = geom.map_point(0, 0)
+        self.assertGreaterEqual(x, 0)
+        self.assertLessEqual(x, geom.virtual_x_max)
+        self.assertGreaterEqual(y, 0)
+        self.assertLessEqual(y, geom.virtual_y_max)
 
     def test_invalid_geometry(self):
         with self.assertRaises(ValueError):
             Geometry(0, 0, 0, 10, 10.0, 10.0)
         with self.assertRaises(ValueError):
             Geometry(0, 10, 0, 10, 0.0, 10.0)
+        with self.assertRaises(ValueError):
+            Geometry(0, 10, 0, 10, 10.0, 10.0, rotation=float("nan"))
 
 
 class CapabilityTests(unittest.TestCase):
@@ -133,6 +167,21 @@ class BridgeTests(unittest.TestCase):
         self.assertIn(
             (ecodes.EV_SYN, ecodes.SYN_REPORT, 0), self.ui.events
         )
+
+    def test_rotated_frame_maps_both_axes(self):
+        geom = Geometry(0, 4095, 0, 4095, 215.0, 136.0, rotation=90.0)
+        ui = FakeUI()
+        bridge = Bridge(ui, geom, max_slots=5)
+        bridge.feed(event(ecodes.EV_ABS, ecodes.ABS_MT_SLOT, 0))
+        bridge.feed(event(ecodes.EV_ABS, ecodes.ABS_MT_TRACKING_ID, 10))
+        bridge.feed(event(ecodes.EV_ABS, ecodes.ABS_MT_POSITION_X, 0))
+        bridge.feed(event(ecodes.EV_ABS, ecodes.ABS_MT_POSITION_Y, 0))
+        bridge.feed(event(ecodes.EV_SYN, ecodes.SYN_REPORT, 0))
+
+        self.assertIn((ecodes.EV_ABS, ecodes.ABS_MT_POSITION_X, 1359), ui.events)
+        self.assertIn((ecodes.EV_ABS, ecodes.ABS_MT_POSITION_Y, 0), ui.events)
+        self.assertIn((ecodes.EV_ABS, ecodes.ABS_X, 1359), ui.events)
+        self.assertIn((ecodes.EV_ABS, ecodes.ABS_Y, 0), ui.events)
 
     def test_two_contacts_switch_tool_bits(self):
         self.feed(ecodes.EV_ABS, ecodes.ABS_MT_SLOT, 0)
