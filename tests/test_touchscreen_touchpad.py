@@ -236,6 +236,18 @@ class BridgeTests(unittest.TestCase):
         )
         self.assertIn((ecodes.EV_KEY, ecodes.BTN_TOUCH, 0), self.ui.events)
 
+    def test_syn_dropped_releases_pending_contact(self):
+        self.feed(ecodes.EV_ABS, ecodes.ABS_MT_SLOT, 0)
+        self.feed(ecodes.EV_ABS, ecodes.ABS_MT_TRACKING_ID, 10)
+        self.feed(ecodes.EV_SYN, ecodes.SYN_REPORT, 0)
+
+        self.ui.events.clear()
+        self.feed(ecodes.EV_ABS, ecodes.ABS_MT_TRACKING_ID, -1)
+        self.feed(ecodes.EV_SYN, ecodes.SYN_DROPPED, 0)
+        self.assertIn(
+            (ecodes.EV_ABS, ecodes.ABS_MT_TRACKING_ID, -1), self.ui.events
+        )
+
     def test_touch_major_scaled(self):
         info = AbsInfo(0, 0, 100, 0, 0, 0)
         bridge = Bridge(self.ui, self.geom, max_slots=5, major_info=info)

@@ -70,19 +70,29 @@ class Geometry:
         if not math.isfinite(self.rotation):
             raise ValueError("rotation must be finite")
 
-    @property
-    def rotated_width_mm(self) -> float:
         angle = math.radians(self.rotation)
-        return abs(self.width_mm * math.cos(angle)) + abs(
-            self.height_mm * math.sin(angle)
+        cos_a = math.cos(angle)
+        sin_a = math.sin(angle)
+        object.__setattr__(self, "_cos", cos_a)
+        object.__setattr__(self, "_sin", sin_a)
+        object.__setattr__(
+            self,
+            "_rotated_width_mm",
+            abs(self.width_mm * cos_a) + abs(self.height_mm * sin_a),
+        )
+        object.__setattr__(
+            self,
+            "_rotated_height_mm",
+            abs(self.width_mm * sin_a) + abs(self.height_mm * cos_a),
         )
 
     @property
+    def rotated_width_mm(self) -> float:
+        return self._rotated_width_mm
+
+    @property
     def rotated_height_mm(self) -> float:
-        angle = math.radians(self.rotation)
-        return abs(self.width_mm * math.sin(angle)) + abs(
-            self.height_mm * math.cos(angle)
-        )
+        return self._rotated_height_mm
 
     @property
     def virtual_x_max(self) -> int:
@@ -117,18 +127,17 @@ class Geometry:
         # Work in millimetres around the source centre.
         px = (u - 0.5) * self.width_mm
         py = (v - 0.5) * self.height_mm
-        angle = math.radians(self.rotation)
-        cos_a = math.cos(angle)
-        sin_a = math.sin(angle)
-        rx = px * cos_a - py * sin_a
-        ry = px * sin_a + py * cos_a
 
-        half_w = self.rotated_width_mm / 2.0
-        half_h = self.rotated_height_mm / 2.0
+        half_w = self._rotated_width_mm / 2.0
+        half_h = self._rotated_height_mm / 2.0
+        rx = px * self._cos - py * self._sin
+        ry = px * self._sin + py * self._cos
+        vx_max = self.virtual_x_max
+        vy_max = self.virtual_y_max
         u2 = (rx + half_w) / (2.0 * half_w)
         v2 = (ry + half_h) / (2.0 * half_h)
-        vx = min(self.virtual_x_max, max(0, int(round(u2 * self.virtual_x_max))))
-        vy = min(self.virtual_y_max, max(0, int(round(v2 * self.virtual_y_max))))
+        vx = min(vx_max, max(0, int(round(u2 * vx_max))))
+        vy = min(vy_max, max(0, int(round(v2 * vy_max))))
         return vx, vy
 
 
@@ -292,6 +301,10 @@ class Bridge:
         self.ui.write(event_type, code, value)
         self.dirty = True
 
+    def _release_slot(self, slot: int) -> None:
+        self._write(ecodes.EV_ABS, ecodes.ABS_MT_SLOT, slot)
+        self._write(ecodes.EV_ABS, ecodes.ABS_MT_TRACKING_ID, -1)
+
     def _map_major(self, value: int) -> int:
         info = self.major_info
         if info is None:
@@ -336,21 +349,23 @@ class Bridge:
         # the virtual touchpad produces its own tool/touch state.
 
     def finish_frame(self) -> None:
-        if not (self.dirty or self.released):
+        if not self.dirty:
             return
 
         # Release contacts that ended since the previous frame.
         for slot in sorted(self.released):
-            self._write(ecodes.EV_ABS, ecodes.ABS_MT_SLOT, slot)
-            self._write(ecodes.EV_ABS, ecodes.ABS_MT_TRACKING_ID, -1)
+            self._release_slot(slot)
         self.released.clear()
 
         # Rotation couples X and Y, so emit each active contact as a complete
         # slot after all source events for this frame have been collected.
+        primary = None
         for slot in sorted(self.active):
             tid = self.active[slot]
             x, y = self.positions.get(slot, (0, 0))
             vx, vy = self.geom.map_point(x, y)
+            if primary is None:
+                primary = (vx, vy)
             self._write(ecodes.EV_ABS, ecodes.ABS_MT_SLOT, slot)
             self._write(ecodes.EV_ABS, ecodes.ABS_MT_TRACKING_ID, tid)
             self._write(ecodes.EV_ABS, ecodes.ABS_MT_POSITION_X, vx)
@@ -377,9 +392,7 @@ class Bridge:
             self.btn_touch = touch
 
         if count:
-            slot = min(self.active)
-            x, y = self.positions.get(slot, (0, 0))
-            virtual = self.geom.map_point(x, y)
+            virtual = primary
             if virtual != self.last_abs:
                 self._write(ecodes.EV_ABS, ecodes.ABS_X, virtual[0])
                 self._write(ecodes.EV_ABS, ecodes.ABS_Y, virtual[1])
@@ -391,9 +404,8 @@ class Bridge:
         self.dirty = False
 
     def release_all(self) -> None:
-        for slot in sorted(self.active):
-            self._write(ecodes.EV_ABS, ecodes.ABS_MT_SLOT, slot)
-            self._write(ecodes.EV_ABS, ecodes.ABS_MT_TRACKING_ID, -1)
+        for slot in sorted(set(self.active) | self.released):
+            self._release_slot(slot)
         self.active.clear()
         self.released.clear()
         self.positions.clear()
