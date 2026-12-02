@@ -1,0 +1,5 @@
+# Give the active seat user access to uinput and to touchscreens.
+# The daemon grabs a touchscreen and creates a virtual touchpad through
+# /dev/uinput, so it needs both permissions without running as root.
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHSCREEN}=="1", TAG+="uaccess"
