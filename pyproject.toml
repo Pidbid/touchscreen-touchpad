@@ -1,0 +1,18 @@
+[project]
+name = "touchscreen-touchpad"
+version = "0.2.0"
+description = "Turn an MT-B touchscreen into a native libinput touchpad on Linux"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+dependencies = ["evdev>=1.9"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project.scripts]
+touchscreen-touchpad = "touchscreen_touchpad:main"
+
+[tool.hatch.build.targets.wheel]
+only-include = ["touchscreen_touchpad.py"]

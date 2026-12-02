@@ -207,9 +207,12 @@ udevadm info --query=property --name=/dev/input/eventN \
 单元测试不需要触摸屏，也不需要 `/dev/uinput`：
 
 ```sh
-python3 -m unittest discover -s tests -v
-python3 -m py_compile touchscreen_touchpad.py
+uv sync
+uv run python -m unittest discover -s tests -v
+uv run python -m py_compile touchscreen_touchpad.py
 ```
+
+依赖由 [uv](https://docs.astral.sh/uv/) 管理并锁定在 `uv.lock`。`uv sync` 会从源码编译 `evdev`，需要本地 C 编译器；也可以用 `uv build` 生成 wheel 与 sdist。
 
 覆盖坐标映射、旋转与反转、能力声明、MT-B 到触摸板的事件帧翻译。端到端验证需要 udev 规则与 `/dev/uinput` 访问权限。
 
